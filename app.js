@@ -1,8 +1,10 @@
-/* Задачи — Excel-подобный трекер задач с мгновенным редактированием в ячейках */
+/* Taskflow — оптимизированный трекер задач (Excel-таблица + мобильные карточки, 120 Гц) */
 let state = null;
 let activeSheet = 'all'; // 'all' | 'today' | 'daily' | 'done'
 let toastTimer = null;
+let searchTimer = null;
 
+const RING_CIRC = 2 * Math.PI * 17; // r = 17 -> 106.81
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
@@ -17,7 +19,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 2200);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 2100);
 }
 
 async function persist() {
@@ -45,20 +47,30 @@ function renderCategorySelects() {
 function renderKPIs() {
   const tasks = state.tasks || [];
   const total = tasks.length;
-  const done = tasks.filter((t) => t.status === 'done').length;
-  const doing = tasks.filter((t) => t.status === 'doing').length;
+  let done = 0, doing = 0, todayLeft = 0;
+  const today = todayIso();
+  for (let i = 0; i < total; i++) {
+    const t = tasks[i];
+    if (t.status === 'done') done++;
+    else {
+      if (t.status === 'doing') doing++;
+      if (t.due === today) todayLeft++;
+    }
+  }
   const todo = total - done - doing;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
 
-  $('#kpi-total').textContent = total;
-  $('#kpi-todo').textContent = todo;
-  $('#kpi-doing').textContent = doing;
-  $('#kpi-done').textContent = done;
-  $('#kpi-pct-val').textContent = pct + '%';
-  $('#kpi-bar').style.width = pct + '%';
-
-  const todayLeft = tasks.filter((t) => t.due === todayIso() && t.status !== 'done').length;
-  $('#sub-summary').textContent = todayLeft > 0 ? `На сегодня осталось: ${todayLeft}` : 'На сегодня всё сделано';
+  requestAnimationFrame(() => {
+    $('#kpi-total').textContent = total;
+    $('#kpi-todo').textContent = todo;
+    $('#kpi-doing').textContent = doing;
+    $('#kpi-done').textContent = done;
+    $('#kpi-pct-val').textContent = pct + '%';
+    $('#kpi-bar').style.width = pct + '%';
+    const ring = $('#kpi-ring-fg');
+    if (ring) ring.style.strokeDashoffset = String(RING_CIRC * (1 - pct / 100));
+    $('#sub-summary').textContent = todayLeft > 0 ? `На сегодня осталось: ${todayLeft}` : 'На сегодня всё сделано';
+  });
 }
 
 function getFilteredTasks() {
@@ -67,8 +79,7 @@ function getFilteredTasks() {
   const sortM = $('#filter-sort').value || 'order';
   const today = todayIso();
 
-  let list = (state.tasks || []).filter((t) => {
-    if (activeSheet === 'today' && t.due !== today && t.status === 'done') return false;
+  const list = (state.tasks || []).filter((t) => {
     if (activeSheet === 'today' && t.due !== today) return false;
     if (activeSheet === 'daily' && !t.daily) return false;
     if (activeSheet === 'done' && t.status !== 'done') return false;
@@ -167,7 +178,7 @@ function renderContent() {
     }
   }
 
-  // Bind row/card events
+  // Event delegation-light binding: in-place DOM updates prevent focus loss & thrashing!
   area.querySelectorAll('[data-tid]').forEach((row) => {
     const id = row.dataset.tid;
     const find = () => (state.tasks || []).find((x) => x.id === id);
@@ -176,28 +187,62 @@ function renderContent() {
       const t = find(); if (!t) return;
       t.status = e.target.checked ? 'done' : 'todo';
       t.doneAt = e.target.checked ? Date.now() : null;
-      await persist(); renderContent();
+      await persist();
+      if (activeSheet === 'done') renderContent();
+      else {
+        row.classList.toggle('row-done', e.target.checked);
+        const stSel = row.querySelector('[data-field="status"]');
+        if (stSel) { stSel.value = t.status; stSel.style.color = (STATUSES[t.status] || STATUSES.todo).color; }
+        renderKPIs();
+      }
     });
 
-    row.querySelector('[data-act="daily"]')?.addEventListener('click', async () => {
+    row.querySelector('[data-act="daily"]')?.addEventListener('click', async (e) => {
       const t = find(); if (!t) return;
       t.daily = !t.daily;
-      await persist(); renderContent();
+      await persist();
+      if (activeSheet === 'daily' && !t.daily) renderContent();
+      else e.currentTarget.classList.toggle('on', t.daily);
       showToast(t.daily ? 'Будет повторяться каждый день' : 'Повтор снят');
     });
 
     row.querySelector('[data-act="del"]')?.addEventListener('click', async () => {
       state.tasks = (state.tasks || []).filter((x) => x.id !== id);
-      await persist(); renderContent(); showToast('Задача удалена');
+      await persist();
+      renderContent();
+      showToast('Задача удалена');
     });
 
     row.querySelectorAll('[data-field]').forEach((inp) => {
       inp.addEventListener('change', async () => {
         const t = find(); if (!t) return;
         const field = inp.dataset.field;
-        t[field] = inp.value.trim();
-        if (field === 'status') t.doneAt = t.status === 'done' ? Date.now() : null;
-        await persist(); renderContent();
+        t[field] = field === 'title' || field === 'note' ? inp.value.trim() : inp.value;
+
+        if (field === 'title' || field === 'note') {
+          await persist();
+          return; // No DOM rebuild — keyboard Tab focus stays crisp!
+        }
+        if (field === 'priority') {
+          inp.style.color = (PRIORITIES[t.priority] || PRIORITIES.medium).color;
+          await persist();
+          if ($('#filter-sort').value === 'prio') renderContent();
+          return;
+        }
+        if (field === 'status') {
+          t.doneAt = t.status === 'done' ? Date.now() : null;
+          inp.style.color = (STATUSES[t.status] || STATUSES.todo).color;
+          row.classList.toggle('row-done', t.status === 'done');
+          const chk = row.querySelector('[data-act="toggle"]');
+          if (chk) chk.checked = t.status === 'done';
+          await persist();
+          renderKPIs();
+          if (activeSheet === 'done' || $('#filter-sort').value === 'status') renderContent();
+          return;
+        }
+        await persist();
+        renderKPIs();
+        if (activeSheet === 'today' || $('#filter-sort').value === 'due' || $('#filter-cat').value !== 'all') renderContent();
       });
     });
   });
@@ -210,8 +255,7 @@ function renderContent() {
     };
     state.tasks.push(nt);
     await persist(); renderContent();
-    const inp = area.querySelector(`[data-tid="${nt.id}"] [data-field="title"]`);
-    inp?.focus();
+    area.querySelector(`[data-tid="${nt.id}"] [data-field="title"]`)?.focus();
   });
 }
 
@@ -221,7 +265,7 @@ function closeModal() { $('#modal-backdrop').classList.add('hidden'); $('#modal-
 function openCategoriesModal() {
   const render = () => {
     openModal(`
-      <h2 class="sheet-title">Категории задач</h2>
+      <h2 class="sheet-title">Категории Taskflow</h2>
       <div>
         ${state.categories.map((c) => `
           <div class="cat-row">
@@ -263,9 +307,9 @@ function openCategoriesModal() {
 
 function openMenu() {
   const dailyCount = (state.tasks || []).filter((t) => t.daily).length;
-  const doneCount = (state.tasks || []).filter((t) => t.status === 'done').length;
+  const doneCount = (state.tasks || []).filter((t) => t.status === 'done' && !t.daily).length;
   openModal(`
-    <h2 class="sheet-title">Меню таблицы задач</h2>
+    <h2 class="sheet-title">Меню Taskflow</h2>
     <div class="menu-list">
       <button type="button" class="menu-item" id="m-new-day"><span>Новый день: сбросить ежедневные (${dailyCount})</span><span>↻</span></button>
       <button type="button" class="menu-item" id="m-cats"><span>Категории (править / добавить)</span><span>›</span></button>
@@ -334,7 +378,11 @@ async function init() {
     renderContent();
   }));
 
-  $('#search-inp').addEventListener('input', renderContent);
+  // Debounced search for zero lag even with hundreds of rows
+  $('#search-inp').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(renderContent, 80);
+  });
   $('#filter-cat').addEventListener('change', renderContent);
   $('#filter-sort').addEventListener('change', renderContent);
 
@@ -350,12 +398,33 @@ async function init() {
     try {
       const parsed = JSON.parse(await f.text());
       if (!parsed || !Array.isArray(parsed.tasks) || !Array.isArray(parsed.categories)) throw new Error('Неверный файл');
-      state = parsed;
+      state = normalizeState(parsed);
       await persist(); renderCategorySelects(); renderContent(); showToast('Бэкап восстановлен');
     } catch (err) { showToast('Ошибка: ' + err.message); }
   });
 
   $('#modal-backdrop').addEventListener('click', (e) => { if (e.target.id === 'modal-backdrop') closeModal(); });
+
+  // Desktop keyboard shortcuts (Alt+N -> new task, Ctrl+K -> search, Esc -> close modal)
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#modal-backdrop').classList.contains('hidden')) {
+      closeModal();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      $('#search-inp')?.focus();
+      return;
+    }
+    if (e.altKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      $('#add-title')?.focus();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    document.body.classList.toggle('tab-hidden', document.hidden);
+  });
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').then((reg) => { reg.update().catch(() => {}); }).catch(() => {});
