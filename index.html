@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Задачи" />
+  <title>Задачи — таблица и трекер дел</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="top-bar">
+      <div class="title-wrap">
+        <h1>Задачи</h1>
+        <span id="sub-summary" class="subtitle"></span>
+      </div>
+      <div class="top-actions">
+        <button id="btn-view-toggle" class="pill-btn" title="Переключить вид: таблица или карточки">Таблица</button>
+        <button id="btn-export-csv" class="pill-btn pill-accent" title="Скачать для Microsoft Excel (.csv)">Excel ↓</button>
+        <button id="btn-menu" class="icon-btn" aria-label="Меню" title="Меню и категории">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="19" r="1.7" fill="currentColor"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Сводка выполнения (как шапка трекера в Excel) -->
+    <section class="kpi-strip">
+      <div class="kpi-card"><b id="kpi-total">0</b><span>Всего</span></div>
+      <div class="kpi-card"><b id="kpi-todo">0</b><span>Осталось</span></div>
+      <div class="kpi-card"><b id="kpi-doing" class="c-warn">0</b><span>В процессе</span></div>
+      <div class="kpi-card"><b id="kpi-done" class="c-ok">0</b><span>Готово</span></div>
+      <div class="kpi-card kpi-pct">
+        <div class="kpi-pct-top"><b id="kpi-pct-val">0%</b><span>прогресс</span></div>
+        <div class="progress-track"><div id="kpi-bar" class="progress-fill"></div></div>
+      </div>
+    </section>
+
+    <!-- Быстрое добавление задачи -->
+    <form id="quick-add-form" class="add-bar">
+      <input id="add-title" type="text" placeholder="Новая задача (например: Помыть посуду)…" autocomplete="off" required />
+      <select id="add-cat" aria-label="Категория"></select>
+      <input id="add-due" type="date" aria-label="Срок" />
+      <select id="add-prio" aria-label="Важность">
+        <option value="high">Высокая</option>
+        <option value="medium" selected>Обычная</option>
+        <option value="low">Низкая</option>
+      </select>
+      <label class="daily-check" title="Повторять каждый день">
+        <input id="add-daily" type="checkbox" />
+        <span>↻ Каждый день</span>
+      </label>
+      <button type="submit" class="btn-add">+ Добавить</button>
+    </form>
+
+    <!-- Листы (как вкладки снизу в Excel) + поиск и фильтр -->
+    <div class="toolbar">
+      <div class="sheet-tabs" id="sheet-tabs">
+        <button class="sheet-tab active" data-sheet="all">Все</button>
+        <button class="sheet-tab" data-sheet="today">Сегодня</button>
+        <button class="sheet-tab" data-sheet="daily">Ежедневные</button>
+        <button class="sheet-tab" data-sheet="done">Готово</button>
+      </div>
+      <div class="filter-controls">
+        <input id="search-inp" type="search" placeholder="Поиск задачи…" autocomplete="off" />
+        <select id="filter-cat" aria-label="Фильтр по категории"></select>
+        <select id="filter-sort" aria-label="Сортировка">
+          <option value="order">По порядку</option>
+          <option value="due">По сроку ↑</option>
+          <option value="prio">По важности</option>
+          <option value="status">По статусу</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Основная область: Excel-таблица или карточки -->
+    <main id="content-area" class="content-area"></main>
+  </div>
+
+  <!-- Модалка меню и категорий -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <div id="modal-content"></div>
+    </div>
+  </div>
+
+  <input id="input-import-json" type="file" accept=".json,application/json" class="hidden" />
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="db.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
