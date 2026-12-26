@@ -1,22 +1,22 @@
-/* Задачи — IndexedDB хранилище + CSV/JSON экспорт для Excel */
+/* Taskflow — IndexedDB хранилище + валидация + CSV/JSON экспорт для Excel */
 const DB_NAME = 'tasks_table_db_v1';
 const DB_VER = 1;
 const STORE_STATE = 'state';
 const STATE_KEY = 'main';
 
 const PRIORITIES = {
-  high: { label: 'Высокая', color: '#f27480', order: 0 },
-  medium: { label: 'Обычная', color: '#8ab4f8', order: 1 },
+  high: { label: 'Высокая', color: '#e58e93', order: 0 },
+  medium: { label: 'Обычная', color: '#d4b886', order: 1 },
   low: { label: 'Низкая', color: '#94a3b8', order: 2 }
 };
 
 const STATUSES = {
   todo: { label: 'Не начато', color: '#94a3b8', order: 0 },
-  doing: { label: 'В процессе', color: '#e0b96b', order: 1 },
-  done: { label: 'Готово', color: '#5ecba1', order: 2 }
+  doing: { label: 'В процессе', color: '#d4b886', order: 1 },
+  done: { label: 'Готово', color: '#7cc4a0', order: 2 }
 };
 
-const CAT_COLORS = ['#5ecba1', '#8ab4f8', '#a5b4fc', '#d4b886', '#e5989b', '#94a3b8'];
+const CAT_COLORS = ['#d4b886', '#7cc4a0', '#8ab4f8', '#c4a6b8', '#94a3b8', '#b8c0b4'];
 
 function uid(p = 't') {
   return `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -52,11 +52,11 @@ function getDefaultState() {
       viewMode: 'table' // 'table' | 'cards'
     },
     categories: [
-      { id: 'c_home', name: 'Дом', color: '#5ecba1' },
+      { id: 'c_home', name: 'Дом', color: '#d4b886' },
       { id: 'c_study', name: 'Учёба', color: '#8ab4f8' },
-      { id: 'c_work', name: 'Работа', color: '#a5b4fc' },
-      { id: 'c_shop', name: 'Покупки', color: '#d4b886' },
-      { id: 'c_life', name: 'Личное', color: '#e5989b' }
+      { id: 'c_work', name: 'Работа', color: '#7cc4a0' },
+      { id: 'c_shop', name: 'Покупки', color: '#c4a6b8' },
+      { id: 'c_life', name: 'Личное', color: '#94a3b8' }
     ],
     tasks: [
       { id: 'tk_1', title: 'Помыть посуду', categoryId: 'c_home', due: today, priority: 'medium', status: 'todo', daily: true, note: 'После ужина', createdAt: now - 5000, doneAt: null },
@@ -80,6 +80,42 @@ function openDB() {
   });
 }
 
+function normalizeState(raw) {
+  const base = getDefaultState();
+  if (!raw || typeof raw !== 'object') return base;
+  const cats = Array.isArray(raw.categories) && raw.categories.length
+    ? raw.categories.map((c) => ({
+        id: String(c.id || uid('c')),
+        name: String(c.name || 'Категория').trim(),
+        color: String(c.color || '#d4b886')
+      }))
+    : base.categories;
+  const validCatIds = new Set(cats.map((c) => c.id));
+  const fallbackCat = cats[0].id;
+  const tasks = Array.isArray(raw.tasks)
+    ? raw.tasks.map((t) => ({
+        id: String(t.id || uid('tk')),
+        title: String(t.title ?? ''),
+        categoryId: validCatIds.has(t.categoryId) ? t.categoryId : fallbackCat,
+        due: String(t.due || ''),
+        priority: PRIORITIES[t.priority] ? t.priority : 'medium',
+        status: STATUSES[t.status] ? t.status : 'todo',
+        daily: !!t.daily,
+        note: String(t.note ?? ''),
+        createdAt: Number(t.createdAt) || Date.now(),
+        doneAt: t.doneAt ? Number(t.doneAt) : null
+      }))
+    : base.tasks;
+  return {
+    version: 1,
+    settings: {
+      viewMode: raw.settings?.viewMode === 'cards' ? 'cards' : 'table'
+    },
+    categories: cats,
+    tasks
+  };
+}
+
 async function loadState() {
   try {
     const db = await openDB();
@@ -89,7 +125,7 @@ async function loadState() {
       req.onsuccess = () => {
         db.close();
         if (req.result && Array.isArray(req.result.tasks) && Array.isArray(req.result.categories)) {
-          resolve(req.result);
+          resolve(normalizeState(req.result));
         } else {
           resolve(getDefaultState());
         }
@@ -115,7 +151,7 @@ function downloadJson(state) {
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `tasks-backup-${todayIso()}.json`;
+  a.download = `taskflow-backup-${todayIso()}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
@@ -139,7 +175,7 @@ function downloadExcelCsv(state) {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `zadachi-${todayIso()}.csv`;
+  a.download = `taskflow-${todayIso()}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
